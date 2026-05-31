@@ -1,0 +1,402 @@
+<!DOCTYPE html>
+<html lang="pt-BR">
+<head>
+    <meta charset="UTF-8">
+    <meta name="viewport" content="width=device-width, initial-scale=1.0">
+    <title>Leitor e Editor de Documentos Local Universal</title>
+    
+    <script src="https://cdn.jsdelivr.net/npm/@tailwindcss/browser@4"></script>
+    
+    <script src="https://cdnjs.cloudflare.com/ajax/libs/jszip/3.10.1/jszip.min.js"></script>
+    
+    <script src="https://cdnjs.cloudflare.com/ajax/libs/mammoth/1.6.0/mammoth.browser.min.js"></script>
+    
+    <script src="https://cdnjs.cloudflare.com/ajax/libs/xlsx/0.18.5/xlsx.full.min.js"></script>
+    
+    <script src="https://cdnjs.cloudflare.com/ajax/libs/jspdf/2.5.1/jspdf.umd.min.js"></script>
+
+    <style>
+        /* Estilização e suporte para o modo de edição em tempo real */
+        [contenteditable="true"]:focus {
+            outline: 2px dashed #6366f1;
+            outline-offset: 4px;
+            background-color: #f8fafc;
+        }
+        .excel-render table { border-collapse: collapse; width: 100%; font-size: 13px; margin-top: 10px; }
+        .excel-render th, .excel-render td { border: 1px solid #cbd5e1; padding: 8px 12px; text-align: left; min-width: 100px; }
+        .excel-render th { background-color: #f1f5f9; font-weight: 600; color: #1e293b; }
+        .word-render p { margin-bottom: 1.2rem; line-height: 1.7; color: #334155; text-align: justify; }
+        .word-render h1, .word-render h2, .word-render h3 { font-weight: 700; color: #0f172a; margin-top: 1.5rem; margin-bottom: 0.5rem; }
+        .word-render h1 { font-size: 1.8rem; }
+        .word-render h2 { font-size: 1.4rem; }
+        .pptx-render .slide-block { background: #1e293b; color: #f8fafc; padding: 20px; margin-bottom: 15px; border-radius: 8px; border-left: 5px solid #f97316; box-shadow: 0 2px 4px rgba(0,0,0,0.1); }
+    </style>
+</head>
+<body class="bg-slate-50 font-sans text-slate-800 min-h-screen flex flex-col">
+
+    <header class="bg-slate-900 text-white py-4 shadow-sm border-b border-slate-800">
+        <div class="container mx-auto px-4 flex flex-col sm:flex-row justify-between items-center gap-2">
+            <div class="flex items-center gap-3">
+                <span class="text-2xl">🛡️</span>
+                <div>
+                    <h1 class="text-md font-bold tracking-tight text-indigo-400">Leitor & Editor de Texto de Arquivos</h1>
+                    <p class="text-[10px] text-slate-400 font-mono uppercase tracking-wider">Gostou do site ? Faça uma doação ! Pix teykesn@gmail.com</p>
+                </div>
+            </div>
+            <span class="text-xs bg-emerald-500/10 text-emerald-400 border border-emerald-500/30 px-2.5 py-1 rounded-full font-medium">● Sandbox Ativa</span>
+        </div>
+    </header>
+
+    <main class="container mx-auto px-4 py-6 flex-grow flex flex-col gap-4 max-w-5xl">
+        
+        <div class="bg-white p-5 rounded-xl shadow-sm border border-slate-200">
+            <div class="flex flex-col md:flex-row justify-between items-start md:items-center gap-4">
+                <div class="w-full md:w-auto flex-grow max-w-md">
+                    <label class="block text-xs font-bold uppercase tracking-wider text-slate-500 mb-2">Escolha o arquivo (.docx, .xlsx, .pptx):</label>
+                    <input type="file" id="fileSelector" accept=".docx,.xlsx,.pptx" 
+                        class="block w-full text-sm text-slate-500 file:mr-4 file:py-2 file:px-4 file:rounded-lg file:border-0 file:text-xs file:font-bold file:uppercase file:bg-indigo-50 file:text-indigo-700 hover:file:bg-indigo-100 cursor-pointer transition" />
+                </div>
+                
+                <div class="flex gap-2 w-full md:w-auto justify-end shrink-0 pt-2 md:pt-0">
+                    <button id="clearBtn" class="px-4 py-2 bg-slate-200 hover:bg-slate-300 text-slate-700 text-xs font-bold uppercase tracking-wider rounded-lg transition cursor-pointer">
+                        Limpar Campo
+                    </button>
+                    <button id="downloadPdfBtn" disabled class="px-5 py-2 bg-emerald-600 hover:bg-emerald-700 text-white text-xs font-bold uppercase tracking-wider rounded-lg shadow-md transition disabled:opacity-40 disabled:cursor-not-allowed flex items-center gap-1 cursor-pointer">
+                        Salvar em PDF
+                    </button>
+                </div>
+            </div>
+
+            <div id="loadingIndicator" class="hidden mt-4 text-sm font-semibold text-indigo-600 flex items-center gap-2">
+                <div class="w-4 h-4 border-2 border-indigo-600 border-t-transparent rounded-full animate-spin"></div>
+                <span id="loaderText">Processando e estruturando documento...</span>
+            </div>
+            
+            <div id="excelSheetsContainer" class="hidden mt-4 flex flex-wrap gap-1 border-b border-slate-200 pb-1"></div>
+        </div>
+
+        <div class="bg-white rounded-xl shadow-md border border-slate-200 flex-grow flex flex-col overflow-hidden min-h-[500px]">
+            <div class="bg-slate-50 px-4 py-2 border-b border-slate-200 text-xs font-bold text-slate-500 flex justify-between items-center">
+                <span id="docFileName">Nenhum documento aberto</span>
+                <span id="docFormatTag" class="font-mono uppercase px-2 py-0.5 rounded text-[10px]"></span>
+            </div>
+            
+            <div class="p-6 flex-grow overflow-auto bg-white relative" id="documentCanvas">
+                
+                <div id="emptyState" class="absolute inset-0 flex flex-col items-center justify-center p-6 text-center text-slate-400">
+                    <span class="text-4xl mb-2">📂</span>
+                    <p class="text-sm font-medium">Aguardando importação de arquivo...</p>
+                    <p class="text-[11px] mt-1 opacity-75">Abra arquivos Word, Excel ou PowerPoint e clique sobre o texto para editá-lo.</p>
+                </div>
+
+                <div id="wordArea" class="word-render hidden max-w-3xl mx-auto" contenteditable="true"></div>
+                <div id="excelArea" class="excel-render hidden overflow-x-auto" contenteditable="true"></div>
+                <div id="pptxArea" class="pptx-render hidden max-w-3xl mx-auto" contenteditable="true"></div>
+            </div>
+        </div>
+
+    </main>
+
+    <script>
+        const fileSelector = document.getElementById('fileSelector');
+        const clearBtn = document.getElementById('clearBtn');
+        const downloadPdfBtn = document.getElementById('downloadPdfBtn');
+        const loadingIndicator = document.getElementById('loadingIndicator');
+        const loaderText = document.getElementById('loaderText');
+        const excelSheetsContainer = document.getElementById('excelSheetsContainer');
+        const emptyState = document.getElementById('emptyState');
+        const docFileName = document.getElementById('docFileName');
+        const docFormatTag = document.getElementById('docFormatTag');
+        
+        const wordArea = document.getElementById('wordArea');
+        const excelArea = document.getElementById('excelArea');
+        const pptxArea = document.getElementById('pptxArea');
+
+        let currentFileName = "documento";
+        let excelWorkbookData = {}; 
+
+        // Monitor de upload de arquivos
+        fileSelector.addEventListener('change', function(e) {
+            const file = e.target.files[0];
+            if (!file) return;
+
+            resetViewer(false);
+            loaderText.textContent = "Processando e estruturando documento...";
+            loadingIndicator.classList.remove('hidden');
+            emptyState.classList.add('hidden');
+            
+            currentFileName = file.name.substring(0, file.name.lastIndexOf('.'));
+            docFileName.textContent = file.name;
+            
+            const extension = file.name.split('.').pop().toLowerCase();
+
+            if (extension === 'docx') {
+                docFormatTag.textContent = "Word";
+                docFormatTag.className = "font-mono uppercase px-2 py-0.5 rounded text-[10px] bg-blue-100 text-blue-700";
+                renderWord(file);
+            } else if (extension === 'xlsx') {
+                docFormatTag.textContent = "Excel";
+                docFormatTag.className = "font-mono uppercase px-2 py-0.5 rounded text-[10px] bg-emerald-100 text-emerald-700";
+                renderExcel(file);
+            } else if (extension === 'pptx') {
+                docFormatTag.textContent = "PowerPoint";
+                docFormatTag.className = "font-mono uppercase px-2 py-0.5 rounded text-[10px] bg-orange-100 text-orange-700";
+                renderPowerPoint(file);
+            } else {
+                loadingIndicator.classList.add('hidden');
+                alert("Por favor, selecione arquivos em formatos modernos (.docx, .xlsx ou .pptx).");
+                resetViewer(true);
+            }
+        });
+
+        // 1. Leitor de Word (.docx) via Mammoth
+        function renderWord(file) {
+            const reader = new FileReader();
+            reader.onload = function(event) {
+                const arrayBuffer = event.target.result;
+                window.mammoth.convertToHtml({ arrayBuffer: arrayBuffer })
+                    .then(function(result) {
+                        if (result && result.value) {
+                            wordArea.innerHTML = result.value;
+                        } else {
+                            wordArea.innerHTML = "<p class='text-slate-400 italic'>Este documento está vazio ou não possui conteúdo legível.</p>";
+                        }
+                        wordArea.classList.remove('hidden');
+                        downloadPdfBtn.disabled = false;
+                    })
+                    .catch(function(err) {
+                        console.error("Erro no Word:", err);
+                        alert("Erro ao abrir arquivo .docx.");
+                        resetViewer(true);
+                    })
+                    .finally(() => loadingIndicator.classList.add('hidden'));
+            };
+            reader.readAsArrayBuffer(file);
+        }
+
+        // 2. Leitor de Excel (.xlsx) via SheetJS
+        function renderExcel(file) {
+            const reader = new FileReader();
+            reader.onload = function(event) {
+                const data = new Uint8Array(event.target.result);
+                const workbook = XLSX.read(data, { type: 'array' });
+                
+                excelWorkbookData = {};
+                excelSheetsContainer.innerHTML = '';
+                excelSheetsContainer.classList.remove('hidden');
+
+                if (workbook.SheetNames.length === 0) {
+                    excelArea.innerHTML = "<p class='text-slate-400 italic'>Nenhuma aba encontrada.</p>";
+                    loadingIndicator.classList.add('hidden');
+                    return;
+                }
+
+                workbook.SheetNames.forEach((sheetName, index) => {
+                    const worksheet = workbook.Sheets[sheetName];
+                    const htmlTable = XLSX.utils.sheet_to_html(worksheet);
+                    excelWorkbookData[sheetName] = htmlTable;
+
+                    const btnSheet = document.createElement('button');
+                    btnSheet.textContent = sheetName;
+                    btnSheet.className = `px-3 py-1 text-xs font-semibold rounded-t transition cursor-pointer ${index === 0 ? 'bg-indigo-600 text-white' : 'bg-slate-200 text-slate-600 hover:bg-slate-300'}`;
+                    btnSheet.onclick = () => switchExcelSheet(sheetName, btnSheet);
+                    excelSheetsContainer.appendChild(btnSheet);
+                });
+
+                excelArea.innerHTML = excelWorkbookData[workbook.SheetNames[0]];
+                excelArea.classList.remove('hidden');
+                downloadPdfBtn.disabled = false;
+                loadingIndicator.classList.add('hidden');
+            };
+            reader.readAsArrayBuffer(file);
+        }
+
+        function switchExcelSheet(sheetName, clickedButton) {
+            const ativaAnterior = Array.from(excelSheetsContainer.children).find(btn => btn.classList.contains('bg-indigo-600'));
+            if(ativaAnterior) {
+                excelWorkbookData[ativaAnterior.textContent] = excelArea.innerHTML;
+            }
+
+            excelArea.innerHTML = excelWorkbookData[sheetName];
+            Array.from(excelSheetsContainer.children).forEach(btn => {
+                btn.className = "px-3 py-1 text-xs font-semibold rounded-t bg-slate-200 text-slate-600 hover:bg-slate-300 transition cursor-pointer";
+            });
+            clickedButton.className = "px-3 py-1 text-xs font-semibold rounded-t bg-indigo-600 text-white transition cursor-pointer";
+        }
+
+        // 3. Leitor de PowerPoint (.pptx) via Descompactação de XML
+        function renderPowerPoint(file) {
+            const reader = new FileReader();
+            reader.onload = function(event) {
+                JSZip.loadAsync(event.target.result)
+                .then(function(zip) {
+                    const slideFiles = Object.keys(zip.files).filter(fileName => fileName.startsWith("ppt/slides/slide"));
+                    
+                    if (slideFiles.length === 0) {
+                        pptxArea.innerHTML = "<p class='text-slate-400 italic'>Nenhum conteúdo detectado.</p>";
+                        finalizarPptxRender();
+                        return;
+                    }
+
+                    slideFiles.sort((a, b) => {
+                        const numA = parseInt(a.match(/\d+/)[0]);
+                        const numB = parseInt(b.match(/\d+/)[0]);
+                        return numA - numB;
+                    });
+
+                    let promessasDeSlides = slideFiles.map((caminhoSlide, indice) => {
+                        return zip.file(caminhoSlide).async("string").then(function(conteudoXml) {
+                            const matches = conteudoXml.match(/<a:t[^>]*>([^<]+)<\/a:t>/g);
+                            let textoDoSlide = "";
+                            
+                            if (matches) {
+                                textoDoSlide = matches.map(val => val.replace(/<\/?a:t[^>]*>/g, '')).join(' ');
+                            }
+
+                            return `
+                                <div class="slide-block">
+                                    <div class="text-[10px] font-mono tracking-wider text-orange-400 font-bold uppercase mb-1" contenteditable="false">Slide ${indice + 1}</div>
+                                    <p class="text-sm leading-relaxed">${textoDoSlide.trim() || '[Slide vazio ou sem texto]'}</p>
+                                </div>
+                            `;
+                        });
+                    });
+
+                    Promise.all(promessasDeSlides).then(function(htmlSlides) {
+                        pptxArea.innerHTML = htmlSlides.join('');
+                        finalizarPptxRender();
+                    });
+                })
+                .catch(function(err) {
+                    console.error(err);
+                    alert("Falha ao abrir arquivo .pptx.");
+                    loadingIndicator.classList.add('hidden');
+                });
+            };
+            reader.readAsArrayBuffer(file);
+        }
+
+        function finalizarPptxRender() {
+            pptxArea.classList.remove('hidden');
+            downloadPdfBtn.disabled = false;
+            loadingIndicator.classList.add('hidden');
+        }
+
+        // Limpeza de Tela
+        function resetViewer(returnToDefaultState = true) {
+            fileSelector.value = '';
+            wordArea.innerHTML = '';
+            excelArea.innerHTML = '';
+            pptxArea.innerHTML = '';
+            
+            wordArea.classList.add('hidden');
+            excelArea.classList.add('hidden');
+            pptxArea.classList.add('hidden');
+            excelSheetsContainer.classList.add('hidden');
+            excelSheetsContainer.innerHTML = '';
+            
+            downloadPdfBtn.disabled = true;
+            loadingIndicator.classList.add('hidden');
+            excelWorkbookData = {};
+
+            if (returnToDefaultState) {
+                emptyState.classList.remove('hidden');
+                docFileName.textContent = "Nenhum documento aberto";
+                docFormatTag.textContent = "";
+                docFormatTag.className = "hidden";
+            }
+        }
+
+        clearBtn.addEventListener('click', () => resetViewer(true));
+
+        // 4. NOVA BIBLIOTECA E ESTRATÉGIA CORRETA DE SALVAMENTO (jsPDF com Escrita de Texto Vetorial Nativa)
+        downloadPdfBtn.addEventListener('click', function() {
+            if (document.activeElement) {
+                document.activeElement.blur();
+            }
+
+            downloadPdfBtn.disabled = true;
+            loaderText.textContent = "Gerando PDF com texto nativo estruturado...";
+            loadingIndicator.classList.remove('hidden');
+
+            setTimeout(() => {
+                try {
+                    const { jsPDF } = window.jspdf;
+                    
+                    // Inicializa o documento jsPDF nativo no formato A4 padrão vertical
+                    let doc = new jsPDF({
+                        orientation: 'portrait',
+                        unit: 'mm',
+                        format: 'a4'
+                    });
+
+                    // Verifica qual tipo de arquivo está ativo na tela para extrair as linhas editadas
+                    let textLines = [];
+                    
+                    if (!wordArea.classList.contains('hidden')) {
+                        // Para arquivos Word: pega blocos de parágrafos e títulos editados
+                        const elements = wordArea.querySelectorAll('p, h1, h2, h3, li');
+                        elements.forEach(el => {
+                            if(el.innerText.trim().length > 0) textLines.push(el.innerText.trim());
+                        });
+                    } else if (!pptxArea.classList.contains('hidden')) {
+                        // Para arquivos PowerPoint: separa os textos bloco a bloco por slides
+                        const slides = pptxArea.querySelectorAll('.slide-block');
+                        slides.forEach((slide, i) => {
+                            textLines.push(`--- SLIDE ${i + 1} ---`);
+                            const p = slide.querySelector('p');
+                            if(p && p.innerText.trim().length > 0) textLines.push(p.innerText.trim());
+                            textLines.push(""); // Linha em branco separadora
+                        });
+                    } else if (!excelArea.classList.contains('hidden')) {
+                        // Para planilhas Excel: extrai os dados linha a linha estruturados
+                        const rows = excelArea.querySelectorAll('tr');
+                        rows.forEach(row => {
+                            let rowCells = [];
+                            row.querySelectorAll('th, td').forEach(cell => {
+                                rowCells.push(cell.innerText.trim());
+                            });
+                            if(rowCells.length > 0) textLines.push(rowCells.join("  |  "));
+                        });
+                    }
+
+                    // Configurações de margem física da folha para impressão estável
+                    const pageMargin = 20;
+                    const maxLineWidth = 170; // Largura disponível em mm para o texto quebrar de linha
+                    let currentYPosition = 20; // Ponto inicial no topo da página
+                    
+                    doc.setFont("Helvetica", "normal");
+                    doc.setFontSize(11);
+
+                    // Loop inteligente para ler, quebrar strings longas e escrever diretamente no PDF
+                    textLines.forEach(line => {
+                        // Divide strings compridas automaticamente para caberem nas margens
+                        let splitLine = doc.splitTextToSize(line, maxLineWidth);
+                        
+                        splitLine.forEach(subLine => {
+                            // Se a escrita atingir o final do espaço da página A4, abre uma nova folha automaticamente
+                            if (currentYPosition > 275) {
+                                doc.addPage();
+                                currentYPosition = 20;
+                            }
+                            doc.text(subLine, pageMargin, currentYPosition);
+                            currentYPosition += 6.5; // Espaçamento entre as linhas (Line height)
+                        });
+                        currentYPosition += 2.5; // Espaçamento extra de parágrafo
+                    });
+
+                    // Dispara o download síncrono instantâneo do arquivo de texto nativo compilado
+                    doc.save(`${currentFileName}-editado.pdf`);
+
+                } catch (error) {
+                    console.error("Erro no processamento do motor jsPDF:", error);
+                    alert("Ocorreu uma falha na vetorização das fontes. Tente reduzir caracteres especiais do texto.");
+                } finally {
+                    downloadPdfBtn.disabled = false;
+                    loadingIndicator.classList.add('hidden');
+                }
+            }, 300);
+        });
+    </script>
+</body>
+</html>
